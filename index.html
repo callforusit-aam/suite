@@ -1005,7 +1005,7 @@ function mkContact(o){
     id: o.id || ('c'+Math.random().toString(36).slice(2,9)),
     n:o.n||'', azienda:o.azienda||'', sede:o.sede||'', email:(o.email||'').trim(),
     ruolo:o.ruolo||'', settore:o.settore||'', tipoAsset:o.tipoAsset||'',
-    descrizione:o.descrizione||'', sitoWeb:o.sitoWeb||'',
+    descrizione:o.descrizione||'', sitoWeb:o.sitoWeb||'', fiera:o.fiera||'',
     oggettoBase:o.oggettoBase||'', corpoBase:o.corpoBase||'',
     disiscrizione:o.disiscrizione||state.templates.disiscrizione,
     step:0, scheduledDate:null, anchorDate:null, dataUltimoInvio:null, haRisposto:false, fermato:false,
@@ -1502,6 +1502,7 @@ function contactFromRow(r){
   c.drafts=d.drafts||{}; c.history=d.history||[];
   c.disiscrizione=d.disiscrizione||state.templates.disiscrizione; c.fermato=!!d.fermato; c.n=d.n||'';
   c.reply=d.reply||null; c.replySeen=d.replySeen!==false;
+  c.fiera=d.fiera||'';
   return c;
 }
 // mappa contatto app -> RIGA (colonne Supabase)
@@ -1514,7 +1515,7 @@ function contactToSupaRow(c){
     scheduled_date:nn(c.scheduledDate), step:c.step||0, stato:statusOf(c).label,
     anchor_date:nn(c.anchorDate), data_ultimo_invio:nn(c.dataUltimoInvio),
     ha_risposto:!!c.haRisposto, thread_id:nn(c.threadId), message_id:nn(c.messageId),
-    data:{drafts:c.drafts||{}, history:c.history||[], disiscrizione:c.disiscrizione, fermato:!!c.fermato, n:c.n||'', reply:c.reply||null, replySeen:c.replySeen!==false},
+    data:{drafts:c.drafts||{}, history:c.history||[], disiscrizione:c.disiscrizione, fermato:!!c.fermato, n:c.n||'', reply:c.reply||null, replySeen:c.replySeen!==false, fiera:c.fiera||''},
     updated_at:new Date().toISOString()
   };
 }
@@ -1776,8 +1777,7 @@ async function generateEmail(c, step){
 - Persona di contatto / ruolo: ${c.ruolo||'n/d (nessun nome: saluta solo con "Buongiorno,")'}
 - Settore: ${c.settore||'n/d'}
 - Sito web: ${c.sitoWeb||'n/d'}
-- Tipo asset/offerta: ${c.tipoAsset||'automazione dei processi (preventivi, ordini, listini)'}
-${c.descrizione?`
+${c.tipoAsset?`- Tipo asset/offerta: ${c.tipoAsset}\n`:''}${c.fiera?`- Trovata tra gli espositori di: ${c.fiera} (etichetta interna: se la citi usa solo il nome dell'evento, per esempio "vi ho notati tra gli espositori di Host"; al massimo una volta, solo nell'aggancio della prima email, e mai per dedurre o lodare qualcosa dell'azienda)\n`:''}${c.descrizione?`
 DESCRIZIONE AZIENDA (informazione reale e verificata su cui basare la personalizzazione — usala per un aggancio concreto e specifico, senza copiarla parola per parola):
 ${c.descrizione}`:''}
 
@@ -2799,6 +2799,7 @@ function openContact(id){
         <div class="form-row"><label>Settore</label><input value="${escAttr(c.settore)}" onchange="editC('${id}','settore',this.value)"></div>
         <div class="form-row" style="grid-column:1/3"><label>Tipo asset / offerta</label><input value="${escAttr(c.tipoAsset)}" onchange="editC('${id}','tipoAsset',this.value)"></div>
         <div class="form-row" style="grid-column:1/3"><label>Sito web</label><input value="${escAttr(c.sitoWeb||'')}" placeholder="https://..." onchange="editC('${id}','sitoWeb',this.value)"></div>
+        <div class="form-row" style="grid-column:1/3"><label>Fiera <span class="hint">(dove l'avete trovata: l'AI la cita al massimo come aggancio nella prima email; lascia vuoto per non citarla)</span></label><input value="${escAttr(c.fiera||'')}" placeholder="es. Host 2025" onchange="editC('${id}','fiera',this.value)"></div>
         <div class="form-row" style="grid-column:1/3"><label>Descrizione azienda <span class="hint">(usata dall'AI per personalizzare)</span></label><textarea onchange="editC('${id}','descrizione',this.value)" placeholder="Note e approfondimenti sull'azienda...">${esc(c.descrizione||'')}</textarea></div>
       </div>
       <div style="display:flex;gap:18px;font-size:13px;padding:10px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
@@ -4513,7 +4514,7 @@ function feToOutbound(ids){
   ok.forEach(r=>{
     const k=mkContact({azienda:r.ragione_sociale||r.nome,email:r.email,sitoWeb:r.sito||'',sede:r.paese||'',
       settore:r.categoria||c.settore,
-      descrizione:`${r.descrizione||''}${amz(r)} Espositore a ${r.fiera}.`.trim()});
+      descrizione:`${r.descrizione||''}${amz(r)}`.trim(), fiera:r.fiera||''});
     state.contacts.push(k);
     r._newContact=k.id;
   });
