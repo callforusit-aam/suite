@@ -628,6 +628,13 @@ body[data-view="lead"] .hero{--hb:var(--lilac);--hi:var(--on-lilac)}
 .ld-selbar{position:sticky;bottom:16px;z-index:5;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;padding:12px 14px 12px 22px;border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow-lg)}
 .ld-selbar[hidden]{display:none}
 .ld-selbar .spacer{flex:1}
+/* tabelle con selezione: clic sulla riga per scegliere, Maiusc + clic per un intervallo */
+.sel-table tbody tr[data-id],#plan-body tr[data-id]{cursor:pointer;user-select:none}
+.sel-table tbody tr.is-sel,#plan-body tr.is-sel{background:var(--accent-soft)}
+.sel-table tbody tr.is-sel:hover,#plan-body tr.is-sel:hover{background:color-mix(in srgb,var(--accent-soft) 80%,var(--accent))}
+.ct-tools .ct-tip{margin-left:auto}
+@media (max-width:720px){.ct-tools .ct-tip{display:none}}
+#plan-del:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:800px){.ld-form{grid-template-columns:1fr}.ld-sum .btn{width:100%}}
 .wk-bw{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;min-height:0}
 
@@ -1546,7 +1553,8 @@ function supaSubscribe(){
     .on('postgres_changes',{event:'*',schema:'public',table:'contacts'},payload=>{
       if(payload.eventType==='DELETE'){
         const id=payload.old&&payload.old.id;
-        if(id){state.contacts=state.contacts.filter(c=>c.id!==id);_lastPushed.delete(id);save(LS.contacts,state.contacts);softRender();}
+        // dopo un'eliminazione in blocco arrivano centinaia di avvisi: ridisegno solo se il contatto c'era ancora, e una volta sola
+        if(id){_lastPushed.delete(id);if(state.contacts.some(c=>c.id===id)){state.contacts=state.contacts.filter(c=>c.id!==id);save(LS.contacts,state.contacts);clearTimeout(_rtDelT);_rtDelT=setTimeout(softRender,150);}}
         return;
       }
       const row=payload.new; if(!row||!row.id)return;
@@ -1566,10 +1574,10 @@ function supaSubscribe(){
 // re-render che NON disturba ciò che stai scrivendo nella Coda
 function softRender(){
   const a=document.activeElement;
-  if(a&&(a.tagName==='TEXTAREA'||a.tagName==='INPUT')&&a.closest('#content')){ _pendingRender=true; return; }
+  if(a&&(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&a.type!=='checkbox'))&&a.closest('#content')){ _pendingRender=true; return; }
   render();
 }
-let _pendingRender=false;
+let _pendingRender=false, _rtDelT=null;
 document.addEventListener('focusout',e=>{ if(_pendingRender){_pendingRender=false;setTimeout(()=>render(),50);} });
 
 function schedulePush(){
@@ -1950,7 +1958,7 @@ function renderConn(){
   if(stxt){stxt.textContent=supaReady()?'Database online':(supaConfigured()?'Database in connessione…':'Database locale');}
   document.getElementById('testBanner').style.display=state.config.testMode?'flex':'none';
 }
-function go(v){if(sectionOf(v)==='outbound')state.lastOutbound=v;state.view=v;state.search='';state.filter='tutti';closeRail();render();window.scrollTo(0,0)}
+function go(v){if(sectionOf(v)==='outbound')state.lastOutbound=v;if(v!==state.view){_ctSel.clear();_planSel.clear();}state.view=v;state.search='';state.filter='tutti';closeRail();render();window.scrollTo(0,0)}
 function heroCopy(){
   const n=state.contacts.length, pl=(k,s,p)=>k===1?s:p;
   const due=state.contacts.filter(dueToday).length, late=state.contacts.filter(isLate).length;
@@ -2026,6 +2034,7 @@ function render(){
   else if(state.view==='stats'){ C.innerHTML=viewStats(); }
   if(state.view==='coda')bindCodaInputs();
   if(state.view==='pianifica')bindPianifica();
+  if(state.view==='contatti')ctPaintSel();
 }
 
 
@@ -2215,7 +2224,7 @@ function viewPianifica(){
           ${backlog.some(c=>!c.email)?`<button class="btn sm ghost" onclick="planSelNoEmail()">Senza email (${backlog.filter(c=>!c.email).length})</button>`:''}
         </div>
         <span style="flex:1"></span>
-        <button class="btn sm del" onclick="askDeleteMany([..._planSel])">Elimina selezionati</button>
+        <button class="btn sm del" id="plan-del" onclick="askDeleteMany([..._planSel])" disabled>Elimina selezionati</button>
       </div>
       <div class="plan-bar-row">
         <div class="plan-group">
@@ -2241,11 +2250,11 @@ function viewPianifica(){
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th style="width:34px"><input type="checkbox" id="plan-allcheck" onclick="planSelAll(this.checked)"></th>
+          <th style="width:34px"><input type="checkbox" id="plan-allcheck" aria-label="Seleziona tutti i contatti da pianificare" onclick="event.stopPropagation();planSelAll(!(_planSel.size&&_planSel.size===planBacklogIds().length))"></th>
           <th>Azienda</th><th>Email</th><th>Sede</th></tr></thead>
-        <tbody>
-        ${backlog.map(c=>`<tr onclick="if(event.target.tagName!=='INPUT'){const cb=this.querySelector('input');cb.checked=!cb.checked;togglePlanSel('${c.id}',cb.checked)}">
-          <td><input type="checkbox" data-pid="${c.id}" ${_planSel.has(c.id)?'checked':''} onclick="togglePlanSel('${c.id}',this.checked)"></td>
+        <tbody id="plan-body">
+        ${backlog.map(c=>`<tr data-id="${escAttr(c.id)}" class="${_planSel.has(c.id)?'is-sel':''}" onclick="planRowClick(event,'${escAttr(c.id)}')">
+          <td><input type="checkbox" aria-label="Seleziona ${escAttr(c.azienda||c.email||'contatto')}" ${_planSel.has(c.id)?'checked':''} onclick="planCheck(event,'${escAttr(c.id)}')"></td>
           <td class="az">${esc(c.azienda)}</td>
           <td class="email-cell">${c.email?esc(c.email):'<span class="no-mail">senza email</span>'}</td>
           <td class="email-cell">${esc(c.sede||'—')}</td>
@@ -2274,15 +2283,42 @@ function viewPianifica(){
   }
   return html;
 }
+/* ---- selezione «Da pianificare» ----
+   Vale solo per i contatti ancora in backlog: chi viene pianificato o eliminato
+   (anche da un collega) esce dalla selezione, così «Elimina» e «Pianifica» non toccano altri. */
+let _planLast=null;
+function planBacklogIds(){return state.contacts.filter(isUnplanned).map(c=>c.id)}
+function planPrune(){const ok=new Set(planBacklogIds());[..._planSel].forEach(id=>{if(!ok.has(id))_planSel.delete(id)})}
 function bindPianifica(){ updatePlanCount(); }
-function updatePlanCount(){const el=document.getElementById('plan-count');if(el)el.textContent=_planSel.size;}
-function togglePlanSel(id,on){ if(on)_planSel.add(id);else _planSel.delete(id); updatePlanCount(); }
-function planSelAll(on){
-  const backlog=state.contacts.filter(isUnplanned);
-  _planSel=new Set(on?backlog.map(c=>c.id):[]);
-  render();
+function updatePlanCount(){
+  planPrune();
+  const n=_planSel.size, el=document.getElementById('plan-count');if(el)el.textContent=n;
+  const rows=[...document.querySelectorAll('#plan-body tr[data-id]')];
+  rows.forEach(tr=>{const on=_planSel.has(tr.dataset.id);tr.classList.toggle('is-sel',on);const cb=tr.querySelector('input[type=checkbox]');if(cb)cb.checked=on;});
+  const all=document.getElementById('plan-allcheck');
+  if(all){all.checked=rows.length>0&&n===rows.length;all.indeterminate=n>0&&n<rows.length;}
+  const del=document.getElementById('plan-del');if(del){del.disabled=!n;del.textContent=n?`Elimina ${n} ${n===1?'selezionato':'selezionati'}`:'Elimina selezionati';}
 }
-function planSelNoEmail(){state.contacts.filter(isUnplanned).forEach(c=>{if(!c.email)_planSel.add(c.id)});render()}
+function planToggle(id,on,shift){
+  const vis=[...document.querySelectorAll('#plan-body tr[data-id]')].map(tr=>tr.dataset.id);
+  if(shift&&_planLast&&_planLast!==id){
+    const a=vis.indexOf(_planLast), z=vis.indexOf(id);
+    if(a>=0&&z>=0){vis.slice(Math.min(a,z),Math.max(a,z)+1).forEach(x=>on?_planSel.add(x):_planSel.delete(x));_planLast=id;updatePlanCount();return}
+  }
+  on?_planSel.add(id):_planSel.delete(id);_planLast=id;updatePlanCount();
+}
+function planCheck(ev,id){ev.stopPropagation();planToggle(id,ev.target.checked,ev.shiftKey)}
+function planRowClick(ev,id){
+  if(ev.target.closest('button,a,input,select,textarea,label'))return;
+  if(ev.shiftKey)window.getSelection()?.removeAllRanges();
+  planToggle(id,!_planSel.has(id),ev.shiftKey);
+}
+function togglePlanSel(id,on){ planToggle(id,on,false); }
+function planSelAll(on){
+  _planSel=new Set(on?planBacklogIds():[]);_planLast=null;
+  updatePlanCount();
+}
+function planSelNoEmail(){state.contacts.filter(isUnplanned).forEach(c=>{if(!c.email)_planSel.add(c.id)});updatePlanCount()}
 function planSelected(dateISO){
   if(!dateISO){toast('Scegli una data','warn');return}
   if(!_planSel.size){toast('Seleziona prima dei contatti','warn');return}
@@ -2518,19 +2554,20 @@ function viewContatti(){
     </div>
     <div class="seg" role="group" aria-label="Filtra per stato">${filters.map(([k,l])=>`<button class="fbtn ${state.filter===k?'on':''}" aria-pressed="${state.filter===k}" onclick="setFilter('${k}')">${l}</button>`).join('')}</div>
   </div>
-  ${(()=>{const vis=new Set(rows.map(c=>c.id));[..._ctSel].forEach(id=>{if(!vis.has(id))_ctSel.delete(id)});
-    const noMail=rows.filter(c=>!c.email).length, allSel=rows.length&&rows.every(c=>_ctSel.has(c.id));
+  ${(()=>{ctPrune();
+    const noMail=rows.filter(c=>!c.email).length;
     return `<div class="filters ct-tools"><span class="email-cell">Seleziona:</span>
-      <button class="btn sm ghost" onclick="ctSelAll(${allSel?'false':'true'})">${allSel?'Nessuno':'Tutti quelli mostrati ('+rows.length+')'}</button>
-      ${noMail?`<button class="btn sm ghost" onclick="ctSelNoEmail()">Senza email (${noMail})</button>`:''}</div>`;})()}
+      <button class="btn sm ghost" id="ct-selvis" onclick="ctSelAll(!ctAllVisibleSelected())" ${rows.length?'':'disabled'}>${ctSelVisLabel(rows)}</button>
+      ${noMail?`<button class="btn sm ghost" onclick="ctSelNoEmail()">Senza email (${noMail})</button>`:''}
+      <span class="email-cell ct-tip">Clic sulla riga per selezionare · Maiusc + clic per un intervallo</span></div>`;})()}
   <div class="table-wrap">
-    <table>
-      <thead><tr><th style="width:34px"><input type="checkbox" aria-label="Seleziona tutti i contatti mostrati" ${rows.length&&rows.every(c=>_ctSel.has(c.id))?'checked':''} onclick="ctSelAll(this.checked)"></th><th>Azienda</th><th>Email</th><th>Stato</th><th>Step</th><th>Prossima azione</th><th></th></tr></thead>
-      <tbody>
+    <table class="sel-table">
+      <thead><tr><th style="width:34px"><input type="checkbox" id="ct-all" aria-label="Seleziona tutti i contatti mostrati" onclick="event.stopPropagation();ctSelAll(!ctAllVisibleSelected())"></th><th>Azienda</th><th>Email</th><th>Stato</th><th>Step</th><th>Prossima azione</th><th></th></tr></thead>
+      <tbody id="ct-body">
       ${rows.length?rows.map(c=>{
-        const st=statusOf(c);const na=nextAction(c);
-        return `<tr>
-          <td><input type="checkbox" aria-label="Seleziona ${escAttr(c.azienda||c.email||'contatto')}" ${_ctSel.has(c.id)?'checked':''} onclick="ctSel('${c.id}',this.checked)"></td>
+        const st=statusOf(c);const na=nextAction(c);const on=_ctSel.has(c.id);
+        return `<tr data-id="${escAttr(c.id)}" class="${on?'is-sel':''}" onclick="ctRowClick(event,'${escAttr(c.id)}')">
+          <td><input type="checkbox" aria-label="Seleziona ${escAttr(c.azienda||c.email||'contatto')}" ${on?'checked':''} onclick="ctCheck(event,'${escAttr(c.id)}')"></td>
           <td class="az">${esc(c.azienda)}<div class="email-cell" style="font-weight:400">${esc(c.sede||'')}</div></td>
           <td class="email-cell">${c.email?esc(c.email):'<span class="no-mail">senza email</span>'}</td>
           <td>${chip(st)}</td>
@@ -2544,19 +2581,60 @@ function viewContatti(){
       </tbody>
     </table>
   </div>
-  <div class="ld-selbar" id="ct-selbar" ${_ctSel.size?'':'hidden'}><span class="plan-sel-info"><b id="ct-sel-n">${_ctSel.size}</b> <span id="ct-sel-t">${_ctSel.size===1?'contatto selezionato':'contatti selezionati'}</span></span><span class="spacer"></span><button class="btn sm ghost" onclick="_ctSel.clear();render()">Annulla</button><button class="btn del" onclick="askDeleteMany([..._ctSel])">Elimina selezionati</button></div>`;
+  <div class="ld-selbar" id="ct-selbar" ${_ctSel.size?'':'hidden'}><span class="plan-sel-info"><b id="ct-sel-n">${_ctSel.size}</b> <span id="ct-sel-t">${_ctSel.size===1?'contatto selezionato':'contatti selezionati'}</span></span><span class="email-cell" id="ct-sel-hidden"></span><span class="spacer"></span><button class="btn sm ghost" onclick="ctClearSel()">Deseleziona</button><button class="btn del" id="ct-del" onclick="askDeleteMany([..._ctSel])">Elimina selezionati</button></div>`;
 }
+/* ---- selezione dei contatti ----
+   La selezione resta anche se cambi ricerca o filtro: la barra in basso dice quanti
+   selezionati non sono visibili. Si toglie solo chi non esiste più. */
 function ctCurrentRows(){
   let rows=state.contacts.slice();
   if(state.search){const q=state.search.toLowerCase();rows=rows.filter(c=>(c.azienda+' '+c.email+' '+c.sede).toLowerCase().includes(q))}
   if(state.filter!=='tutti')rows=rows.filter(c=>statusKey(c)===state.filter);
   return rows;
 }
-function ctPaintSel(){const n=_ctSel.size,b=document.getElementById('ct-selbar');if(b){b.hidden=!n;document.getElementById('ct-sel-n').textContent=n;document.getElementById('ct-sel-t').textContent=n===1?'contatto selezionato':'contatti selezionati';}}
-function ctSel(id,on){if(on)_ctSel.add(id);else _ctSel.delete(id);ctPaintSel()}
-function ctSelAll(on){_ctSel=new Set(on?ctCurrentRows().map(c=>c.id):[]);render()}
-function ctSelNoEmail(){ctCurrentRows().forEach(c=>{if(!c.email)_ctSel.add(c.id)});render()}
-function setFilter(f){state.filter=f;_ctSel.clear();render();const s=document.getElementById('searchInput');}
+let _ctLast=null; // ultimo contatto cliccato: punto di partenza per Maiusc + clic
+function ctPrune(){const live=new Set(state.contacts.map(c=>c.id));[..._ctSel].forEach(id=>{if(!live.has(id))_ctSel.delete(id)})}
+function ctVisibleIds(){return [...document.querySelectorAll('#ct-body tr[data-id]')].map(tr=>tr.dataset.id)}
+function ctAllVisibleSelected(){const v=ctVisibleIds();return v.length>0&&v.every(id=>_ctSel.has(id))}
+function ctSelVisLabel(rows){const n=rows.length;return n&&rows.every(c=>_ctSel.has(c.id))?`Deseleziona i ${n} mostrati`:`Tutti quelli mostrati (${n})`}
+function ctPaintSel(){
+  const n=_ctSel.size, b=document.getElementById('ct-selbar');
+  const vis=ctVisibleIds(), visSet=new Set(vis);
+  document.querySelectorAll('#ct-body tr[data-id]').forEach(tr=>{const on=_ctSel.has(tr.dataset.id);tr.classList.toggle('is-sel',on);const cb=tr.querySelector('input[type=checkbox]');if(cb)cb.checked=on;});
+  const nv=vis.filter(id=>_ctSel.has(id)).length, all=document.getElementById('ct-all');
+  if(all){all.checked=vis.length>0&&nv===vis.length;all.indeterminate=nv>0&&nv<vis.length;}
+  const sb=document.getElementById('ct-selvis');
+  if(sb)sb.textContent=vis.length&&nv===vis.length?`Deseleziona i ${vis.length} mostrati`:`Tutti quelli mostrati (${vis.length})`;
+  if(b){
+    b.hidden=!n;
+    document.getElementById('ct-sel-n').textContent=n;
+    document.getElementById('ct-sel-t').textContent=n===1?'contatto selezionato':'contatti selezionati';
+    const hid=[..._ctSel].filter(id=>!visSet.has(id)).length;
+    document.getElementById('ct-del').textContent=`Elimina ${n===1?'il selezionato':'i '+n+' selezionati'}`;
+    document.getElementById('ct-sel-hidden').textContent=hid?`(${hid} non ${hid===1?'visibile':'visibili'} con questa ricerca o filtro)`:'';
+  }
+}
+// seleziona/deseleziona id; con Maiusc tutto l'intervallo visibile dall'ultimo cliccato
+function ctToggle(id,on,shift){
+  const vis=ctVisibleIds();
+  if(shift&&_ctLast&&_ctLast!==id){
+    const a=vis.indexOf(_ctLast), z=vis.indexOf(id);
+    if(a>=0&&z>=0){vis.slice(Math.min(a,z),Math.max(a,z)+1).forEach(x=>on?_ctSel.add(x):_ctSel.delete(x));_ctLast=id;ctPaintSel();return}
+  }
+  on?_ctSel.add(id):_ctSel.delete(id);_ctLast=id;ctPaintSel();
+}
+function ctCheck(ev,id){ev.stopPropagation();ctToggle(id,ev.target.checked,ev.shiftKey)}
+function ctRowClick(ev,id){
+  if(ev.target.closest('button,a,input,select,textarea,label'))return;   // i pulsanti della riga fanno il loro lavoro
+  if(ev.shiftKey)window.getSelection()?.removeAllRanges();               // Maiusc+clic non deve evidenziare il testo
+  ctToggle(id,!_ctSel.has(id),ev.shiftKey);
+}
+// agisce solo sui contatti mostrati: chi è selezionato fuori dal filtro resta selezionato
+function ctSelAll(on){ctVisibleIds().forEach(id=>on?_ctSel.add(id):_ctSel.delete(id));_ctLast=null;ctPaintSel()}
+function ctSelNoEmail(){ctCurrentRows().forEach(c=>{if(!c.email)_ctSel.add(c.id)});ctPaintSel()}
+function ctClearSel(){_ctSel.clear();_ctLast=null;ctPaintSel()}
+function ctSel(id,on){ctToggle(id,on,false)}
+function setFilter(f){state.filter=f;_ctLast=null;render()}
 function statusKey(c){return statusOf(c).key}
 
 /* ---------- CALENDARIO ---------- */
@@ -2754,18 +2832,29 @@ function resetSeq(id){const c=state.contacts.find(x=>x.id===id);if(c){c.step=0;c
 // email eliminate: il foglio Google sincronizzato non deve rimetterle in lista
 let _deletedEmails=new Set(load('cfu_deleted_emails',[]));
 function rememberDeletedEmail(e){e=String(e||'').trim().toLowerCase();if(e){_deletedEmails.add(e);save('cfu_deleted_emails',[..._deletedEmails]);}}
-async function supaDeleteMany(ids){
-  if(!supaReady())return {ok:true,local:true};
+// elimina a blocchi di 100 e conta le righe tolte davvero: se le regole del database
+// ne rifiutano qualcuna, Supabase non dà errore, quindi il confronto è l'unico modo di saperlo
+async function supaDeleteMany(ids,onProgress){
+  if(!supaReady())return {ok:true,local:true,deleted:ids.slice()};
   setSyncState('saving');
+  const deleted=[];
   try{
     for(let i=0;i<ids.length;i+=100){
       const chunk=ids.slice(i,i+100);
-      const {error}=await supa.from('contacts').delete().in('id',chunk);
+      const {data,error}=await supa.from('contacts').delete().in('id',chunk).select('id');
       if(error)throw error;
-      chunk.forEach(id=>{_lastPushed.delete(id);rememberDeleted(id)});
+      const gone=new Set((data||[]).map(r=>r.id));
+      // una riga che sul database non c'era già più conta come eliminata
+      const {data:still,error:e2}=gone.size===chunk.length?{data:[]}:await supa.from('contacts').select('id').in('id',chunk.filter(id=>!gone.has(id)));
+      if(e2)throw e2;
+      const left=new Set((still||[]).map(r=>r.id));
+      chunk.forEach(id=>{if(!left.has(id)){deleted.push(id);_lastPushed.delete(id);rememberDeleted(id)}});
+      onProgress&&onProgress(Math.min(i+100,ids.length),ids.length);
     }
-    setSyncState('ok');return {ok:true};
-  }catch(e){setSyncState('err','Eliminazione fallita');return {ok:false,err:e.message};}
+    const ok=deleted.length===ids.length;
+    setSyncState(ok?'ok':'err',ok?'':'Eliminazione parziale');
+    return {ok,deleted,err:ok?'':'il database non ha permesso di eliminarne '+(ids.length-deleted.length)};
+  }catch(e){setSyncState('err','Eliminazione fallita');return {ok:false,deleted,err:e.message};}
 }
 function askDeleteMany(ids){
   const set=new Set(ids), list=state.contacts.filter(c=>set.has(c.id));
@@ -2784,21 +2873,31 @@ function askDeleteMany(ids){
   </div>`);
   setTimeout(()=>document.getElementById('del-go')?.focus(),50);
 }
+let _deleting=false;
 async function deleteMany(ids){
+  if(_deleting){toast('Sto ancora eliminando: aspetta che finisca','warn');return}
   const set=new Set(ids), backup=state.contacts.filter(c=>set.has(c.id));
   closeModal(); if(!backup.length)return;
+  _deleting=true;
   state.contacts=state.contacts.filter(c=>!set.has(c.id));
   save(LS.contacts,state.contacts);
   ids.forEach(id=>{_ctSel.delete(id);_planSel.delete(id)});
   render();
-  const res=await supaDeleteMany(backup.map(c=>c.id));
-  if(!res.ok){
-    state.contacts.push(...backup);save(LS.contacts,state.contacts);render();
-    toast('Eliminazione non riuscita sul database: '+res.err+'. Nessun contatto è stato tolto.','err');
-    return;
+  const progress=backup.length>100?(done,tot)=>{const t=document.getElementById('stxt');if(t&&done<tot)t.textContent=`Elimino ${done}/${tot}…`}:null;
+  const res=await supaDeleteMany(backup.map(c=>c.id),progress);
+  _deleting=false;
+  const gone=new Set(res.deleted||[]);
+  const back=backup.filter(c=>!gone.has(c.id));
+  if(back.length){
+    // rimetto in lista (e di nuovo selezionati) solo quelli che il database ha tenuto
+    state.contacts.push(...back);save(LS.contacts,state.contacts);
+    back.forEach(c=>_ctSel.add(c.id));
+    render();
   }
-  backup.forEach(c=>rememberDeletedEmail(c.email));
-  toast(`${backup.length} ${backup.length===1?'contatto eliminato':'contatti eliminati'}`,'ok');
+  backup.filter(c=>gone.has(c.id)).forEach(c=>rememberDeletedEmail(c.email));
+  if(!gone.size){toast('Eliminazione non riuscita sul database: '+res.err+'. Nessun contatto è stato tolto.','err');return}
+  if(back.length){toast(`${gone.size} ${gone.size===1?'contatto eliminato':'contatti eliminati'}, ${back.length} no: ${res.err}. Sono rimasti selezionati, puoi riprovare.`,'err');return}
+  toast(`${gone.size} ${gone.size===1?'contatto eliminato':'contatti eliminati'}`,'ok');
 }
 
 async function deleteContact(id){
