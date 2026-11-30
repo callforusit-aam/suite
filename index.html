@@ -1777,9 +1777,11 @@ async function generateEmail(c, step){
 - Persona di contatto / ruolo: ${c.ruolo||'n/d (nessun nome: saluta solo con "Buongiorno,")'}
 - Settore: ${c.settore||'n/d'}
 - Sito web: ${c.sitoWeb||'n/d'}
-${c.tipoAsset?`- Tipo asset/offerta: ${c.tipoAsset}\n`:''}${c.fiera?`- Trovata tra gli espositori di: ${c.fiera} (etichetta interna: se la citi usa solo il nome dell'evento, per esempio "vi ho notati tra gli espositori di Host"; al massimo una volta, solo nell'aggancio della prima email, e mai per dedurre o lodare qualcosa dell'azienda)\n`:''}${c.descrizione?`
+${c.tipoAsset?`- Tipo asset/offerta: ${c.tipoAsset}\n`:''}${c.descrizione?`
 DESCRIZIONE AZIENDA (informazione reale e verificata su cui basare la personalizzazione — usala per un aggancio concreto e specifico, senza copiarla parola per parola):
 ${c.descrizione}`:''}
+
+Non citare fiere, eventi o manifestazioni a cui l'azienda destinataria partecipa o ha partecipato, nemmeno se compaiono nella descrizione.
 
 Step da scrivere: "${cad.nome}".
 Angolo/obiettivo di questo step: ${cad.angolo}
@@ -2799,7 +2801,7 @@ function openContact(id){
         <div class="form-row"><label>Settore</label><input value="${escAttr(c.settore)}" onchange="editC('${id}','settore',this.value)"></div>
         <div class="form-row" style="grid-column:1/3"><label>Tipo asset / offerta</label><input value="${escAttr(c.tipoAsset)}" onchange="editC('${id}','tipoAsset',this.value)"></div>
         <div class="form-row" style="grid-column:1/3"><label>Sito web</label><input value="${escAttr(c.sitoWeb||'')}" placeholder="https://..." onchange="editC('${id}','sitoWeb',this.value)"></div>
-        <div class="form-row" style="grid-column:1/3"><label>Fiera <span class="hint">(dove l'avete trovata: l'AI la cita al massimo come aggancio nella prima email; lascia vuoto per non citarla)</span></label><input value="${escAttr(c.fiera||'')}" placeholder="es. Host 2025" onchange="editC('${id}','fiera',this.value)"></div>
+        <div class="form-row" style="grid-column:1/3"><label>Fiera <span class="hint">(solo per voi: non viene passata all'AI e non compare nelle email)</span></label><input value="${escAttr(c.fiera||'')}" placeholder="es. Host 2025" onchange="editC('${id}','fiera',this.value)"></div>
         <div class="form-row" style="grid-column:1/3"><label>Descrizione azienda <span class="hint">(usata dall'AI per personalizzare)</span></label><textarea onchange="editC('${id}','descrizione',this.value)" placeholder="Note e approfondimenti sull'azienda...">${esc(c.descrizione||'')}</textarea></div>
       </div>
       <div style="display:flex;gap:18px;font-size:13px;padding:10px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
