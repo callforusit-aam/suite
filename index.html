@@ -704,6 +704,17 @@ body[data-view="prospect"] .hero{--hb:#FCCD10;--hi:#0E0F12}
 .span-3{grid-column:span 3}
 /* ---------- Fiere ---------- */
 body[data-view="fiere"] .hero{--hb:#FCCD10;--hi:#0E0F12}
+.fe-lists{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.fe-list{display:inline-flex;align-items:center;gap:8px;height:40px;max-width:340px;padding:0 8px 0 16px;border-radius:var(--pill);font-size:14px;font-weight:650;color:var(--text);background:var(--surface);transition:background .15s var(--ease),color .15s var(--ease)}
+.fe-list:hover{background:var(--border)}
+.fe-list.on{background:var(--ink);color:#fff}
+[data-theme="dark"] .fe-list.on{background:var(--text);color:var(--bg)}
+.fe-list-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fe-list-c{flex:none;min-width:28px;height:26px;padding:0 8px;border-radius:var(--pill);display:inline-grid;place-items:center;font-size:12.5px;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--muted)}
+.fe-list.on .fe-list-c{background:rgba(255,255,255,.18);color:inherit}
+.fe-list-add,.fe-list-ghost{padding:0 16px}
+.fe-list-add .ico{width:16px;height:16px}
+.fe-list-ghost{background:transparent;border:1px dashed var(--border)}
 .fe-bar{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:4px 0 14px}
 .fe-prog{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
 .fe-chk{display:flex;gap:8px;align-items:center;font-size:14px;white-space:nowrap}
@@ -4338,19 +4349,29 @@ async function feLoad(opts={}){
   if(!sb||!auth.allowed||fe.loading)return;
   fe.loading=true; if(state.view==='fiere'&&!opts.silent)render();
   try{
-    const {data,error}=await sb.from('fiere_espositori').select('*').order('nome').limit(20000);
-    if(error)throw error;
-    fe.rows=data||[]; fe.loaded=true; fe.err='';
+    fe.rows=await feFetchAll(); fe.loaded=true; fe.err='';
     const fiere=feFiere();
     if(!fe.fiera||!fiere.some(f=>f.nome===fe.fiera))fe.fiera=fiere[0]?.nome||'';
   }catch(e){fe.err=e.message||String(e)}
   fe.loading=false;
   if(state.view==='fiere')render(); else renderNav();
 }
+// Supabase restituisce al massimo 1000 righe per richiesta (il limit più alto viene ignorato):
+// leggo a pagine finché arriva una pagina incompleta, ordinando anche per id così nessuna riga salta o si ripete
+async function feFetchAll(){
+  const out=[],PAGE=1000;
+  for(let from=0;;from+=PAGE){
+    const {data,error}=await sb.from('fiere_espositori').select('*').order('nome').order('id').range(from,from+PAGE-1);
+    if(error)throw error;
+    out.push(...(data||[]));
+    if(!data||data.length<PAGE)break;
+  }
+  return out;
+}
 function feReset(){fe.stop=true;Object.assign(fe,{loaded:false,loading:false,err:'',rows:[],sel:new Set(),running:false,prog:null})}
 function feFiere(){
   const m=new Map();
-  fe.rows.forEach(r=>{const x=m.get(r.fiera)||{nome:r.fiera,n:0,da:0,ok:0};x.n++;if(r.esito==='Da analizzare')x.da++;if(r.esito==='Idoneo')x.ok++;m.set(r.fiera,x)});
+  fe.rows.forEach(r=>{const x=m.get(r.fiera)||{nome:r.fiera,n:0,da:0,ok:0,out:0,last:''};x.n++;if(r.esito==='Da analizzare')x.da++;if(r.esito==='Idoneo')x.ok++;if(r.esito==='In Outbound'||r.contact_id)x.out++;if((r.created_at||'')>x.last)x.last=r.created_at||'';m.set(r.fiera,x)});
   return [...m.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'it'));
 }
 function feVisible(){
@@ -4549,15 +4570,22 @@ function feParseRows(rows){
   });
   return out;
 }
-function feImportModal(){
+function feImportModal(nuova){
   const fiere=feFiere();
+  const into=!nuova&&fe.fiera?fe.fiera:'';
   modal(`<div class="modal wide" onclick="event.stopPropagation()">
     <div class="modal-h"><h3>Importa espositori</h3><div class="x" role="button" tabindex="0" aria-label="Chiudi" onclick="closeModal()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
     <div class="modal-b">
-      <div class="form-row"><label for="fe-imp-f">Fiera</label><input id="fe-imp-f" list="fe-fiere-list" value="${escAttr(fe.fiera||'')}" placeholder="es. Ambiente 2026"><datalist id="fe-fiere-list">${fiere.map(f=>`<option value="${escAttr(f.nome)}">`).join('')}</datalist></div>
+      <div class="form-row"><label>Dove metto le aziende</label>
+        <div class="seg" role="radiogroup">
+          <button type="button" class="fbtn ${into?'':'on'}" id="fe-imp-mode-new" onclick="feImpMode('new')">In una nuova lista</button>
+          ${fiere.length?`<button type="button" class="fbtn ${into?'on':''}" id="fe-imp-mode-old" onclick="feImpMode('old')">In una lista che c'è già</button>`:''}
+        </div></div>
+      <div class="form-row" id="fe-imp-new" ${into?'hidden':''}><label for="fe-imp-f">Nome della nuova lista</label><input id="fe-imp-f" placeholder="es. Ambiente 2026" maxlength="120"></div>
+      ${fiere.length?`<div class="form-row" id="fe-imp-old" ${into?'':'hidden'}><label for="fe-imp-sel">Lista</label><select id="fe-imp-sel">${fiere.map(f=>`<option value="${escAttr(f.nome)}"${f.nome===into?' selected':''}>${esc(f.nome)} (${f.n})</option>`).join('')}</select></div>`:''}
       <div class="form-row"><label>File CSV o Excel <span class="hint">(colonne riconosciute: azienda, sito, paese, categoria, email, telefono, descrizione)</span></label><input id="fe-imp-file" type="file" accept=".csv,.xlsx,.xls,.txt" onchange="feImportFile(this.files[0])"></div>
       <div class="form-row"><label for="fe-imp-t">…oppure incolla, un'azienda per riga <span class="hint">(nome; sito; paese; categoria — sito e il resto sono facoltativi)</span></label><textarea id="fe-imp-t" rows="9" placeholder="Rossi Pentole Srl; www.rossipentole.it; Italia; pentolame&#10;Bianchi Coltelli; bianchicoltelli.com; Italia"></textarea></div>
-      <p class="helptip">I doppioni nella stessa fiera vengono saltati. Le aziende entrano come «Da analizzare»: l'analisi la lanci tu dalla pagina.</p>
+      <p class="helptip">Le aziende già presenti nella stessa lista vengono saltate; in una lista nuova entrano tutte, anche se sono già in un'altra. Le aziende entrano come «Da analizzare»: l'analisi la lanci tu dalla pagina.</p>
       <div id="fe-imp-prev" class="email-cell"></div>
     </div>
     <div class="modal-f"><button class="btn primary" id="fe-imp-go" onclick="feImportSave()">Importa</button></div>
@@ -4579,9 +4607,20 @@ function feImportFile(file){
   };
   rd.readAsArrayBuffer(file);
 }
+let _feImpMode='new';
+function feImpMode(m){
+  _feImpMode=m;
+  document.getElementById('fe-imp-mode-new')?.classList.toggle('on',m==='new');
+  document.getElementById('fe-imp-mode-old')?.classList.toggle('on',m==='old');
+  const a=document.getElementById('fe-imp-new'),b=document.getElementById('fe-imp-old');
+  if(a)a.hidden=m!=='new'; if(b)b.hidden=m!=='old';
+  if(m==='new')document.getElementById('fe-imp-f')?.focus();
+}
 async function feImportSave(){
-  const fiera=(document.getElementById('fe-imp-f')?.value||'').trim().slice(0,120);
-  if(!fiera){toast('Scrivi il nome della fiera','warn');return}
+  const nuova=!document.getElementById('fe-imp-new')?.hidden;
+  const fiera=(nuova?document.getElementById('fe-imp-f')?.value:document.getElementById('fe-imp-sel')?.value||'').replace(/\s+/g,' ').trim().slice(0,120);
+  if(!fiera){toast(nuova?'Scrivi il nome della nuova lista':'Scegli la lista','warn');return}
+  if(nuova&&feFiere().some(f=>f.nome.toLowerCase()===fiera.toLowerCase())){toast(`Esiste già una lista «${fiera}»: scegli un altro nome, oppure «In una lista che c'è già»`,'warn');return}
   let rows=_feFileRows||[];
   const t=(document.getElementById('fe-imp-t')?.value||'').trim();
   if(t){const lines=t.split(/\r?\n/).map(l=>l.split(/\t|;/).map(x=>x.trim()));rows=rows.concat(feParseRows(lines.length&&FE_HDR.nome.some(k=>String(lines[0][0]||'').toLowerCase().includes(k))?lines:[['nome','sito','paese','categoria'],...lines]));}
@@ -4589,14 +4628,80 @@ async function feImportSave(){
   if(!rows.length){toast('Carica un file o incolla almeno un\'azienda','warn');return}
   const b=document.getElementById('fe-imp-go');if(b){b.disabled=true;b.innerHTML='<span class="spinner"></span> Importo…'}
   try{
+    let added=0;
     for(let i=0;i<rows.length;i+=500){
-      const {error}=await sb.from('fiere_espositori').upsert(rows.slice(i,i+500).map(r=>({fiera,...r})),{onConflict:'fiera,nome_key',ignoreDuplicates:true});
+      // con ignoreDuplicates tornano solo le righe inserite davvero: così il conteggio è vero
+      const {data,error}=await sb.from('fiere_espositori').upsert(rows.slice(i,i+500).map(r=>({fiera,...r})),{onConflict:'fiera,nome_key',ignoreDuplicates:true}).select('id');
       if(error)throw error;
+      added+=(data||[]).length;
     }
-    _feFileRows=null;closeModal();fe.fiera=fiera;fe.esito='tutti';
+    _feFileRows=null;closeModal();fe.fiera=fiera;fe.esito='tutti';fe.q='';fe.sel.clear();
     await feLoad({silent:true});
-    toast(`${rows.length} aziende importate in ${fiera} (i doppioni sono stati saltati)`,'ok');
+    const skip=rows.length-added;
+    toast(added?`${added} ${added===1?'azienda aggiunta':'aziende aggiunte'} a «${fiera}»${skip?`, ${skip} ${skip===1?"c'era":"c'erano"} già`:''}`:`Nessuna azienda nuova: le ${rows.length} del file sono già in «${fiera}»`,added?'ok':'warn');
   }catch(e){toast('Importazione non riuscita: '+e.message,'err');if(b){b.disabled=false;b.textContent='Importa'}}
+}
+
+/* ---- gestione delle liste ---- */
+function feListsModal(){
+  const fiere=feFiere();
+  modal(`<div class="modal wide" onclick="event.stopPropagation()">
+    <div class="modal-h"><h3>Liste espositori</h3><div class="x" role="button" tabindex="0" aria-label="Chiudi" onclick="closeModal()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
+    <div class="modal-b">
+      ${fiere.length?`<div class="table-wrap"><table><thead><tr><th>Lista</th><th class="tnum">Aziende</th><th class="tnum">Da analizzare</th><th class="tnum">Idonee</th><th class="tnum">In Outbound</th><th></th></tr></thead><tbody>
+      ${fiere.map(f=>`<tr><td><div>${esc(f.nome)}</div>${f.last?`<div class="ld-sub">importata il ${esc(fmtTs(f.last))}</div>`:''}</td><td class="tnum">${f.n}</td><td class="tnum">${f.da}</td><td class="tnum">${f.ok}</td><td class="tnum">${f.out}</td>
+        <td style="white-space:nowrap;text-align:right"><button class="btn sm ghost" onclick="feListRename(${escAttr(JSON.stringify(f.nome))})">Rinomina</button> <button class="btn sm ghost danger" onclick="feListAskDelete(${escAttr(JSON.stringify(f.nome))})">Elimina</button></td></tr>`).join('')}
+      </tbody></table></div>`:'<p class="email-cell">Nessuna lista.</p>'}
+      <p class="helptip">Eliminare una lista toglie i suoi espositori da questa pagina. I contatti già passati a Outbound restano in Outbound.</p>
+    </div>
+    <div class="modal-f"><button class="btn primary" onclick="closeModal();feImportModal(true)">${LD_I.plus} Nuova lista</button></div>
+  </div>`);
+}
+function feListRename(nome){
+  const f=feFiere().find(x=>x.nome===nome);if(!f)return;
+  modal(`<div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-h"><h3>Rinomina la lista</h3><div class="x" role="button" tabindex="0" aria-label="Chiudi" onclick="feListsModal()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
+    <div class="modal-b"><div class="form-row"><label for="fe-ren">Nuovo nome</label><input id="fe-ren" maxlength="120" value="${escAttr(nome)}"></div></div>
+    <div class="modal-f"><button class="btn ghost" onclick="feListsModal()">Annulla</button><button class="btn primary" id="fe-ren-go" onclick="feListRenameSave(${escAttr(JSON.stringify(nome))})">Rinomina</button></div>
+  </div>`);
+  setTimeout(()=>{const i=document.getElementById('fe-ren');if(i){i.focus();i.select()}},30);
+}
+async function feListRenameSave(nome){
+  const nuovo=(document.getElementById('fe-ren')?.value||'').replace(/\s+/g,' ').trim().slice(0,120);
+  if(!nuovo||nuovo===nome){feListsModal();return}
+  if(feFiere().some(f=>f.nome!==nome&&f.nome.toLowerCase()===nuovo.toLowerCase())){toast(`Esiste già una lista «${nuovo}»`,'warn');return}
+  const b=document.getElementById('fe-ren-go');if(b){b.disabled=true;b.innerHTML='<span class="spinner"></span>'}
+  const {error}=await sb.from('fiere_espositori').update({fiera:nuovo}).eq('fiera',nome);
+  if(error){toast('Non rinominata: '+error.message,'err');if(b){b.disabled=false;b.textContent='Rinomina'}return}
+  fe.rows.forEach(r=>{if(r.fiera===nome)r.fiera=nuovo});
+  if(fe.fiera===nome)fe.fiera=nuovo;
+  toast(`Lista rinominata in «${nuovo}»`,'ok');feListsModal();render();
+}
+function feListAskDelete(nome){
+  const f=feFiere().find(x=>x.nome===nome);if(!f)return;
+  modal(`<div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-h"><h3>Eliminare «${esc(nome)}»?</h3><div class="x" role="button" tabindex="0" aria-label="Chiudi" onclick="feListsModal()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
+    <div class="modal-b">
+      <p>Tolgo dalla pagina Fiere le <b>${f.n} aziende</b> di questa lista, con le analisi già fatte${f.da<f.n?` (${f.n-f.da} analizzate)`:''}. Non si può annullare.</p>
+      ${f.out?`<p class="helptip">${f.out} ${f.out===1?'è già passata':'sono già passate'} a Outbound: lì ${f.out===1?'resta':'restano'} com'${f.out===1?'è':'sono'}.</p>`:''}
+    </div>
+    <div class="modal-f"><button class="btn ghost" onclick="feListsModal()">Annulla</button><button class="btn del" id="fe-del-go" onclick="feListDelete(${escAttr(JSON.stringify(nome))})">Elimina la lista</button></div>
+  </div>`);
+}
+async function feListDelete(nome){
+  if(fe.running){toast('Ferma prima l\'analisi in corso','warn');return}
+  const b=document.getElementById('fe-del-go');if(b){b.disabled=true;b.innerHTML='<span class="spinner"></span> Elimino…'}
+  const tot=fe.rows.filter(r=>r.fiera===nome).length;
+  const {data,error}=await sb.from('fiere_espositori').delete().eq('fiera',nome).select('id');
+  if(error){toast('Lista non eliminata: '+error.message,'err');if(b){b.disabled=false;b.textContent='Elimina la lista'}return}
+  const gone=new Set((data||[]).map(r=>String(r.id)));
+  fe.rows=fe.rows.filter(r=>!gone.has(String(r.id)));
+  gone.forEach(id=>fe.sel.delete(id));
+  if(fe.fiera===nome&&!fe.rows.some(r=>r.fiera===nome))fe.fiera='';
+  // il database può rifiutare in silenzio alcune righe: lo dico invece di fingere che siano sparite
+  if(gone.size<tot)toast(`Eliminate ${gone.size} aziende su ${tot}: le altre il database non le ha tolte`,'err');
+  else toast(`Lista «${nome}» eliminata (${gone.size} aziende)`,'ok');
+  feListsModal();render();
 }
 
 /* ---- criteri ---- */
@@ -4642,7 +4747,7 @@ function feHeroCopy(){
 }
 function feTopActions(){
   if(!auth.session||!auth.allowed)return '';
-  return `<button class="btn" onclick="feImportModal()">${LD_I.plus}<span class="lbl">Importa espositori</span></button>
+  return `<button class="btn" onclick="feImportModal(true)">${LD_I.plus}<span class="lbl">Importa espositori</span></button>
     <button class="btn" onclick="feCriteriModal()"><span class="lbl">Criteri</span></button>
     <button class="btn" onclick="feLoad()" title="Ricarica"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6 M1 20v-6h6 M3.51 9a9 9 0 0 1 14.85-3.36L23 10 M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg><span class="lbl">Aggiorna</span></button>`;
 }
@@ -4670,8 +4775,13 @@ function viewFiere(){
   const idonei=vis.filter(r=>r.esito==='Idoneo'&&r.email).map(r=>String(r.id));
   const allSel=shown.length&&shown.every(r=>fe.sel.has(String(r.id)));
   const p=fe.prog;
-  return `<div class="filters">
-      <div class="form-row ld-which"><select aria-label="Fiera" onchange="feSet('fiera',this.value)"><option value="">Tutte le fiere (${fe.rows.length})</option>${fiere.map(f=>`<option value="${escAttr(f.nome)}"${fe.fiera===f.nome?' selected':''}>${esc(f.nome)} (${f.n})</option>`).join('')}</select></div>
+  return `<div class="fe-lists" role="group" aria-label="Liste espositori">
+      <button class="fe-list ${!fe.fiera?'on':''}" aria-pressed="${!fe.fiera}" onclick="feSet('fiera','')"><span class="fe-list-n">Tutte le liste</span><span class="fe-list-c">${fe.rows.length.toLocaleString('it-IT')}</span></button>
+      ${fiere.map(f=>`<button class="fe-list ${fe.fiera===f.nome?'on':''}" aria-pressed="${fe.fiera===f.nome}" onclick="feSet('fiera',${escAttr(JSON.stringify(f.nome))})" title="${escAttr(f.nome)} · ${f.n} aziende, ${f.da} da analizzare, ${f.ok} idonee"><span class="fe-list-n">${esc(f.nome)}</span><span class="fe-list-c">${f.n.toLocaleString('it-IT')}</span></button>`).join('')}
+      <button class="fe-list fe-list-add" onclick="feImportModal(true)">${LD_I.plus}<span class="fe-list-n">Nuova lista</span></button>
+      <button class="fe-list fe-list-ghost" onclick="feListsModal()">Gestisci liste</button>
+    </div>
+    <div class="filters">
       <div class="seg" role="group" aria-label="Esito">${[['tutti','Tutti'],...FE_ESITI.map(e=>[e,`${e} (${cnt(e)})`])].map(([k,l])=>`<button class="fbtn ${fe.esito===k?'on':''}" aria-pressed="${fe.esito===k}" onclick="feSet('esito','${escAttr(k)}')">${esc(l)}</button>`).join('')}</div>
     </div>
     <div class="filters">
